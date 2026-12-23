@@ -233,7 +233,7 @@ function style(t){
           :{bg:'#f2efe9',park:'#d3e9c9',wood:'#c8e2bd',water:'#a9d1ef',road:'#ffffff',major:'#ffe8b0',casing:'#d2ccc2',bld:'#e1dbd2',txt:'#4a4f57',halo:'#ffffff',rail:'#a7a3a0',res:'#ece8e1'};
  const nm=['coalesce',['get','name:en'],['get','name_en'],['get','name']];
  return {version:8,glyphs:'local://font/{fontstack}/{range}',
-  sources:{o:{type:'vector',tiles:['local://{z}/{x}/{y}'],minzoom:8,maxzoom:14,attribution:'© OpenStreetMap contributors · OpenFreeMap'}},
+  sources:{route:{type:'geojson',data:legs(dayOf())},o:{type:'vector',tiles:['local://{z}/{x}/{y}'],minzoom:8,maxzoom:14,attribution:'© OpenStreetMap contributors · OpenFreeMap'}},
   layers:[
    {id:'bg',type:'background',paint:{'background-color':P.bg}},
    {id:'lu',type:'fill',source:'o','source-layer':'landuse',filter:['in',['get','class'],['literal',['residential','neighbourhood','suburb']]],paint:{'fill-color':P.res}},
@@ -249,7 +249,9 @@ function style(t){
    {id:'rmaj',type:'line',source:'o','source-layer':'transportation',filter:['in',['get','class'],['literal',['motorway','trunk','primary','secondary','tertiary']]],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':['match',['get','class'],['motorway','trunk'],P.major,P.road],'line-width':['interpolate',['exponential',1.6],['zoom'],10,.8,14,5,17,18]}},
    {id:'wname',type:'symbol',source:'o','source-layer':'water_name',layout:{'text-field':nm,'text-font':['Noto Sans Italic'],'text-size':13},paint:{'text-color':Dk?'#7fa9cc':'#3c6f99','text-halo-color':P.halo,'text-halo-width':1.2}},
    {id:'rname',type:'symbol',source:'o','source-layer':'transportation_name',minzoom:14,layout:{'symbol-placement':'line','text-field':nm,'text-font':['Noto Sans Regular'],'text-size':['interpolate',['linear'],['zoom'],14,11,17,14],'text-max-angle':30},paint:{'text-color':P.txt,'text-halo-color':P.halo,'text-halo-width':1.5}},
-   {id:'place',type:'symbol',source:'o','source-layer':'place',filter:['in',['get','class'],['literal',['suburb','quarter','neighbourhood','town','village','city']]],maxzoom:16,layout:{'text-field':nm,'text-font':['Noto Sans Bold'],'text-size':12,'text-max-width':8},paint:{'text-color':Dk?'#8d939d':'#8a8478','text-halo-color':P.halo,'text-halo-width':1.5}}
+   {id:'place',type:'symbol',source:'o','source-layer':'place',filter:['in',['get','class'],['literal',['suburb','quarter','neighbourhood','town','village','city']]],maxzoom:16,layout:{'text-field':nm,'text-font':['Noto Sans Bold'],'text-size':12,'text-max-width':8},paint:{'text-color':Dk?'#8d939d':'#8a8478','text-halo-color':P.halo,'text-halo-width':1.5}},
+   {id:'walk',type:'line',source:'route',filter:['==',['get','ride'],0],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':COLORS[cur%COLORS.length],'line-width':3.5}},
+   {id:'ride',type:'line',source:'route',filter:['==',['get','ride'],1],paint:{'line-color':COLORS[cur%COLORS.length],'line-width':2.5,'line-dasharray':[1.5,1.8],'line-opacity':.75}}
   ]};
 }
 
@@ -258,13 +260,13 @@ const L=document.getElementById('load');
 const packs={};
 async function getPack(name,progress){
  if(!packs[name])packs[name]=(async()=>{
-  const r=await fetch('tiles/'+name+'.json');if(!r.ok)return {};
+  let r;for(let i=0;;i++){try{r=await fetch('tiles/'+name+'.json');if(r.status===404)return {};if(r.ok)break;throw Error(r.status)}catch(e){if(i>=3)throw e;await new Promise(f=>setTimeout(f,600*2**i))}}
   if(!progress)return r.json();
   const rd=r.body.getReader();const parts=[];let n=0;
   for(;;){const {done:dn,value}=await rd.read();if(dn)break;parts.push(value);n+=value.length;progress(n)}
   const all=new Uint8Array(n);let o=0;for(const p of parts){all.set(p,o);o+=p.length}
   return JSON.parse(new TextDecoder().decode(all));
- })().catch(()=>({}));
+ })();packs[name].catch(()=>{delete packs[name]});
  return packs[name];
 }
 async function gunzip(b64){const bin=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));const s=new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));return await new Response(s).arrayBuffer()}
@@ -277,12 +279,9 @@ function legs(d){
  return {type:'FeatureCollection',features:f};
 }
 function addOverlays(){
- if(!map||!map.isStyleLoaded())return;
- const col=COLORS[cur%COLORS.length];const data=legs(dayOf());
- if(map.getSource('route')){map.getSource('route').setData(data);map.setPaintProperty('walk','line-color',col);map.setPaintProperty('ride','line-color',col);return}
- map.addSource('route',{type:'geojson',data});
- map.addLayer({id:'walk',type:'line',source:'route',filter:['==',['get','ride'],0],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':col,'line-width':3.5}});
- map.addLayer({id:'ride',type:'line',source:'route',filter:['==',['get','ride'],1],paint:{'line-color':col,'line-width':2.5,'line-dasharray':[1.5,1.8],'line-opacity':.75}});
+ if(!map||!map.style||!map.getSource('route'))return; // стиль ещё грузится — обновим по style.load
+ const col=COLORS[cur%COLORS.length];map.getSource('route').setData(legs(dayOf()));
+ map.setPaintProperty('walk','line-color',col);map.setPaintProperty('ride','line-color',col);
 }
 
 function mk(el,s){el.addEventListener('click',e=>{e.stopPropagation();open(s.id)});s.el=el;const al=el.getAttribute('aria-label');markers.push(new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([s.ll[1],s.ll[0]]).addTo(map));if(al)el.setAttribute('aria-label',al)}
@@ -376,14 +375,14 @@ function open(id){
  document.getElementById('px').onclick=close;
  document.getElementById('ptaxi').onclick=()=>{document.getElementById('tb').textContent=zh;document.getElementById('tm').textContent=s.addr||'';document.getElementById('taxi').classList.add('on')};
  const pd=document.getElementById('pdone');if(pd)pd.onclick=()=>{if(done[id])delete done[id];else done[id]=1;store.set('sh2-done',done);drawPins();renderPlan();open(id)};
- map&&map.easeTo({center:[s.ll[1],s.ll[0]],zoom:Math.max(map.getZoom(),15),padding:{bottom:Math.min(innerHeight*.45,360),top:150},duration:500});
+ map&&map.easeTo({center:[s.ll[1],s.ll[0]],zoom:Math.max(map.getZoom(),15),offset:[0,(Math.min(150,innerHeight*.25)-Math.min(innerHeight*.45,360))/2],duration:500});
 }
 function close(){document.getElementById('pop').classList.remove('on');sel&&sel.el&&sel.el.classList.remove('sel');sel=null}
 
 function fit(anim){
  const d=dayOf();const pts=[...stopsOf(d),...itemsOf(d).filter(i=>i.t==='via')].filter(i=>i.ll);if(!d.noHotel)pts.push(HOTEL);
  const b=new maplibregl.LngLatBounds();pts.forEach(s=>b.extend([s.ll[1],s.ll[0]]));
- if(!b.isEmpty())map.fitBounds(b,{padding:{top:Math.min(220,innerHeight*.3),bottom:160,left:40,right:40},duration:anim&&!matchMedia('(prefers-reduced-motion: reduce)').matches?800:0,maxZoom:15});
+ if(!b.isEmpty())map.fitBounds(b,{padding:{top:Math.min(220,map.getContainer().clientHeight*.3),bottom:Math.min(160,map.getContainer().clientHeight*.25),left:Math.min(40,map.getContainer().clientWidth*.1),right:Math.min(40,map.getContainer().clientWidth*.1)},duration:anim&&!matchMedia('(prefers-reduced-motion: reduce)').matches?800:0,maxZoom:15});
 }
 function selectDay(i){cur=i;store.set('sh2-day',i);close();renderDays();renderVars();renderPlan();if(map){drawPins();addOverlays();fit(true)}}
 
@@ -403,29 +402,46 @@ renderDays();renderLayers();renderVars();renderPlan();
  try{await getPack('base',n=>{L.textContent='Загружаю карту… '+(n/1048576).toFixed(1)+' МБ'})}catch(e){L.textContent='Не удалось загрузить карту';return}
  maplibregl.addProtocol('local',async(params)=>{
   const k=decodeURIComponent(params.url.slice(8));const pk=await getPack(packFor(k));const v=pk[k];
-  if(!v)return {data:new ArrayBuffer(0)};
+  if(!v){if(k.startsWith('font/'))return {data:new ArrayBuffer(0)};throw Error('нет плитки')} // тогда карта покажет более крупный план вместо пустоты
   return {data:await gunzip(v)};
  });
- map=new maplibregl.Map({container:'map',style:style(theme()),center:[121.47,31.23],zoom:11,minZoom:8.5,maxZoom:18,maxBounds:[[120.6,30.5],[122.3,31.7]],attributionControl:{compact:true},localIdeographFontFamily:'"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif'});
- window.__map=map;
- map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
- map.addControl({onAdd(m){const c=document.createElement('div');c.className='maplibregl-ctrl maplibregl-ctrl-group homectl';
-  c.innerHTML='<button type="button" id="toHotel" title="К отелю" aria-label="Показать отель">★</button><button type="button" id="toDay" title="Весь маршрут дня" aria-label="Показать весь маршрут дня">⤢</button>';
-  c.querySelector('#toHotel').onclick=()=>m.easeTo({center:[HOTEL.ll[1],HOTEL.ll[0]],zoom:Math.max(m.getZoom(),14.5),duration:600});
-  c.querySelector('#toDay').onclick=()=>fit(true);return c},onRemove(){}},'top-right');
- map.on('style.load',addOverlays);
- const ctl=document.querySelector('.maplibregl-ctrl-top-right'),top=document.getElementById('top');
- const place=()=>{if(ctl&&top)ctl.style.top=(top.getBoundingClientRect().bottom+8)+'px'};place();addEventListener('resize',place);
- map.on('click',close);
- const zf=()=>{const z=map.getZoom();document.body.classList.toggle('far',z<14.2);document.body.classList.toggle('mid',z<14.8)};map.on('zoom',zf);zf();
- map.once('load',()=>{L.remove()});
- drawPins();fit();
- const restyle=()=>map.setStyle(style(theme()));
+ const place=()=>{const ctl=document.querySelector('.maplibregl-ctrl-top-right'),top=document.getElementById('top');if(ctl&&top)ctl.style.top=(top.getBoundingClientRect().bottom+8)+'px'};
+ addEventListener('resize',place);
+ let shown=theme();
+ function build(cam){
+  shown=theme();
+  const m=map=new maplibregl.Map({container:'map',style:style(shown),center:cam?cam.center:[121.47,31.23],zoom:cam?cam.zoom:11,minZoom:8.5,maxZoom:18,maxBounds:[[120.6,30.5],[122.3,31.7]],attributionControl:{compact:true},localIdeographFontFamily:'"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif'});
+  window.__map=m;
+  m.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right');
+  m.addControl({onAdd(){const c=document.createElement('div');c.className='maplibregl-ctrl maplibregl-ctrl-group homectl';
+   c.innerHTML='<button type="button" id="toHotel" title="К отелю" aria-label="Показать отель">★</button><button type="button" id="toDay" title="Весь маршрут дня" aria-label="Показать весь маршрут дня">⤢</button>';
+   c.querySelector('#toHotel').onclick=()=>m.easeTo({center:[HOTEL.ll[1],HOTEL.ll[0]],zoom:Math.max(m.getZoom(),14.5),duration:600});
+   c.querySelector('#toDay').onclick=()=>fit(true);return c},onRemove(){}},'top-right');
+  m.on('error',()=>{});
+  m.on('style.load',addOverlays);
+  place();
+  m.on('click',close);
+  const zf=()=>{const z=m.getZoom();document.body.classList.toggle('far',z<14.2);document.body.classList.toggle('mid',z<14.8)};m.on('zoom',zf);zf();
+  m.once('load',()=>L.remove());
+  m.getCanvas().addEventListener('webglcontextlost',()=>{if(m===map){lost=true;setTimeout(revive,400)}});
+  drawPins();if(!cam)fit();
+ }
+ let lost=false;
+ function revive(){
+  if(!lost||document.hidden)return;lost=false;
+  const m=map,cam={center:m.getCenter(),zoom:m.getZoom()};
+  markers.forEach(x=>x.remove());markers=[];map=null;try{m.remove()}catch(e){}
+  document.getElementById('map').replaceChildren();build(cam);
+ }
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(()=>{
+  if(map&&!lost&&map.painter&&map.painter.context.gl.isContextLost())lost=true;revive()},300)});
+ build();
+ const restyle=()=>{if(map&&theme()!==shown){shown=theme();map.setStyle(style(shown))}};
  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',restyle);
  new MutationObserver(restyle).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 })();
 }
 </script>
-<script>window.MAPV=3</script><script src="offline.js"></script>
+<script>window.MAPV=4</script><script src="offline.js"></script>
 </body>
 </html>
