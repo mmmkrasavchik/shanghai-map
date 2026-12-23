@@ -293,7 +293,7 @@ function addOverlays(){
  map.setPaintProperty('walk','line-color',col);map.setPaintProperty('ride','line-color',col);
 }
 
-function mk(el,s){el.addEventListener('click',e=>{e.stopPropagation();open(s.id)});s.el=el;const al=el.getAttribute('aria-label');markers.push(new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([s.ll[1],s.ll[0]]).addTo(map));if(al)el.setAttribute('aria-label',al)}
+function mk(el,s){el.addEventListener('click',e=>{e.stopPropagation();open(s.id)});s.el=el;const al=el.getAttribute('aria-label');const m=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([s.ll[1],s.ll[0]]).addTo(map);m.ll0=s.ll;m.el0=el;markers.push(m);if(al)el.setAttribute('aria-label',al)}
 function lbl(el,t){const l=document.createElement('span');l.className='lbl';l.textContent=t;el.append(l)}
 // избранное: своё фото на метке и значок S/K; филиалы (br) — мелкие, без значка
 function favFace(el,p){
@@ -305,6 +305,30 @@ function favFace(el,p){
 }
 // подписи избранного не должны закрывать друг друга: сначала S, потом K, потом остальные
 let lblT;
+// метки из одного здания раздвигаются на экране, чтобы были видны обе и их подписи; координаты для Amap не меняются
+const SPREAD_Z=14.8,SPREAD_M=60,SPREAD_MAX=95;
+function spread(){
+ if(!map||!markers.length)return;
+ if(map.getZoom()<SPREAD_Z){markers.forEach(m=>{if(m.off){m.off=0;m.setOffset([0,0])}});return}
+ const B=markers.map(m=>{const e=m.el0,l=e.querySelector('.lbl'),q=map.project([m.ll0[1],m.ll0[0]]),lw=l?l.offsetWidth:0,lh=l&&lw?l.offsetHeight+3:0;
+  const c=e.classList;return {m,x:q.x,y:q.y,w:Math.max(e.offsetWidth+10,lw)/2+3,t:e.offsetHeight/2+6,b:e.offsetHeight/2+lh+3,dx:0,dy:0,near:0,
+   k:c.contains('home')?0:c.contains('pin')&&!c.contains('small')?.35:1}});
+ const N=[];
+ for(let i=0;i<B.length;i++)for(let j=i+1;j<B.length;j++){const a=B[i],b=B[j];
+  if(Math.abs(a.x-b.x)>420||Math.abs(a.y-b.y)>260)continue;
+  if(km(a.m.ll0,b.m.ll0)*1000<SPREAD_M)a.near=b.near=1;N.push([a,b])}
+ B.forEach(b=>{if(!b.near)b.k=0});
+ for(let n=0;n<80;n++){let hit=0;
+  for(const [a,b] of N){const s=a.k+b.k;if(!s)continue;
+   const ax=a.x+a.dx,ay=a.y+a.dy,bx=b.x+b.dx,by=b.y+b.dy,ox=a.w+b.w-Math.abs(ax-bx);if(ox<=0)continue;
+   const up=ay<by||(ay===by),oy=up?ay+a.b-(by-b.t):by+b.b-(ay-a.t);if(oy<=0)continue;
+   hit=1;const f=.6;
+   if(oy<=ox){const v=(up?1:-1)*oy*f;a.dy-=v*a.k/s;b.dy+=v*b.k/s}
+   else{const v=(ax<=bx?1:-1)*ox*f;a.dx-=v*a.k/s;b.dx+=v*b.k/s}
+   for(const c of [a,b]){const r=Math.hypot(c.dx,c.dy);if(r>SPREAD_MAX){c.dx*=SPREAD_MAX/r;c.dy*=SPREAD_MAX/r}}}
+  if(!hit)break}
+ B.forEach(b=>{const o=Math.abs(b.dx)+Math.abs(b.dy)>.5;if(o||b.m.off){b.m.off=o;b.m.setOffset(o?[Math.round(b.dx),Math.round(b.dy)]:[0,0])}});
+}
 function tidy(){clearTimeout(lblT);lblT=setTimeout(()=>{
  const w=e=>e.classList.contains('home')?0:e.classList.contains('pin')?1:(e.querySelector('.who')||{textContent:''}).textContent.includes('S')?2:e.classList.contains('must')?3:4;
  const all=[...document.querySelectorAll('.maplibregl-marker .lbl')];all.forEach(l=>l.classList.remove('hid'));
@@ -343,7 +367,7 @@ function drawPins(){
  }
  const he=document.createElement('button');he.type='button';he.className='pin home';he.textContent='★';lbl(he,'Отель · старт');he.setAttribute('aria-label','Отель');mk(he,HOTEL);he.style.zIndex=4;
  if(HOTEL2){const h2=document.createElement('button');h2.type='button';h2.className='pin home h2';h2.textContent='★';lbl(h2,HOTEL2.name);h2.setAttribute('aria-label',HOTEL2.name);h2.dataset.id=HOTEL2.id;mk(h2,HOTEL2);h2.style.zIndex=4}
- tidy();
+ spread();tidy();
 }
 
 function renderDays(){
@@ -402,6 +426,10 @@ function open(id){
  document.getElementById('ptaxi').onclick=()=>{document.getElementById('tb').textContent=zh;document.getElementById('tm').textContent=s.addr||'';document.getElementById('taxi').classList.add('on')};
  const pd=document.getElementById('pdone');if(pd)pd.onclick=()=>{if(done[id])delete done[id];else done[id]=1;store.set('sh2-done',done);drawPins();renderPlan();open(id)};
  map&&map.easeTo({center:[s.ll[1],s.ll[0]],zoom:Math.max(map.getZoom(),15),offset:[0,(Math.min(150,innerHeight*.25)-Math.min(innerHeight*.45,360))/2],duration:500});
+ // раздвинутая метка не должна остаться под карточкой или под шапкой
+ map&&map.once('moveend',()=>{if(sel!==s||!s.el||!s.el.isConnected)return;spread();
+  const r=s.el.getBoundingClientRect(),c=document.getElementById('pc').getBoundingClientRect();
+  const dy=r.right>c.left&&r.left<c.right&&r.bottom+30>c.top?r.bottom+30-c.top:r.top<155?r.top-155:0;if(Math.abs(dy)>2)map.panBy([0,dy],{duration:250})});
 }
 function close(){document.getElementById('pop').classList.remove('on');sel&&sel.el&&sel.el.classList.remove('sel');sel=null}
 
@@ -447,7 +475,7 @@ renderDays();renderLayers();renderVars();renderPlan();
   m.on('style.load',addOverlays);
   place();
   m.on('click',close);
-  const zf=()=>{const z=m.getZoom();document.body.classList.toggle('far',z<14.2);document.body.classList.toggle('mid',z<14.8)};m.on('zoom',zf);zf();m.on('moveend',tidy);
+  const zf=()=>{const z=m.getZoom();document.body.classList.toggle('far',z<14.2);document.body.classList.toggle('mid',z<14.8)};m.on('zoom',zf);zf();m.on('zoomend',spread);m.on('rotateend',spread);m.on('moveend',tidy);
   m.once('load',()=>L.remove());
   m.getCanvas().addEventListener('webglcontextlost',()=>{if(m===map){lost=true;setTimeout(revive,400)}});
   drawPins();if(!cam)fit();
@@ -468,6 +496,6 @@ renderDays();renderLayers();renderVars();renderPlan();
 })();
 }
 </script>
-<script>window.MAPV=15</script><script src="offline.js"></script>
+<script>window.MAPV=16</script><script src="offline.js"></script>
 </body>
 </html>
